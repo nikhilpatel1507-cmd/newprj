@@ -1,0 +1,85 @@
+name: CRM API CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two deployments at the same time
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DOTNET_VERSION: '8.0.x'
+
+jobs:
+  # ---------- CI: runs on every push and pull request ----------
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build -c Release --no-restore
+
+      - name: Test
+        run: dotnet test -c Release --no-build
+
+      # Built-in dependency (SCA) check; fails the build on any vulnerable package
+      - name: Dependency vulnerability check
+        run: |
+          dotnet list package --vulnerable --include-transitive 2>&1 | tee vuln.txt
+          if grep -q "has the following vulnerable packages" vuln.txt; then
+            echo "Vulnerable packages found"; exit 1
+          fi
+
+      # Filesystem scan: vulnerable dependencies, secrets and misconfigurations
+      - name: Trivy scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+          exit-code: '1'        # fail the pipeline on findings
+
+      - name: Publish
+        run: dotnet publish -c Release -o publish --no-build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crmapi
+          path: publish
+
+  # ---------- CD: only on main, only after manual approval ----------
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: self-hosted          # the runner installed on your Windows machine
+    environment: production       # add a required reviewer in repo settings
+    steps:
+      - uses: actions/checkout@v4   # to get deploy.ps1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: crmapi
+          path: package
+
+      - name: Deploy to IIS
+        shell: powershell
+        run: |
+          .\deploy.ps1 `
+            -PackagePath "$env:GITHUB_WORKSPACE\package" `
+            -HealthUrl "http://localhost:8080/weatherforecast"
