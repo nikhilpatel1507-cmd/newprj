@@ -78,8 +78,5 @@ jobs:
           path: package
 
       - name: Deploy to IIS
-        shell: powershell
-        run: |
-          .\deploy.ps1 `
-            -PackagePath "$env:GITHUB_WORKSPACE\package" `
-            -HealthUrl "http://localhost:8080/weatherforecast"
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy.ps1 -PackagePath "%GITHUB_WORKSPACE%\package" -HealthUrl "http://localhost:8080/weatherforecast"
